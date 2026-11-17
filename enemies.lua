@@ -10,6 +10,7 @@
 
 local anim8 = require 'libraries/anim8'
 
+
 local M = {
     list = {},                    -- live enemies
     classes = {},                 -- registered types
@@ -355,10 +356,12 @@ end
 function M.onEnemyKilled(enemy) end 
 
 function M.onPlayerDeath(player)
+end
+
+function M.clean(player)
     player.hp = player.maxHp
     player.invuln = 0
     M.list = {}
-    love.event.quit()
 end
 
 function M.load(player)

@@ -65,7 +65,7 @@ function love.load()
     npc = require 'libraries/npc'
     narrator = require 'libraries/narrator'
     enemies = require 'enemies'
-    screens = {main = "game", current = "title"}
+    screens = {main = "game", current = "title", death = "death"}
 
 
     --load in all audio files
@@ -141,6 +141,12 @@ function love.load()
     score, kills, highscore = 0, 0, 0
     loadGame()
 
+    enemies.onPlayerDeath = function(player)
+        screens.current = "death"
+        enemies.clean(player)
+        saveGame()
+        
+    end
 end
 
 function love.quit()
@@ -149,7 +155,7 @@ function love.quit()
 end
 
 local function shoot()
-    if screens.current == "title" then return end
+    if screens.current ~= "game" then return end
     if not gun then return end
     if gun.ammo <= 0 or gun.cooldownTimer > 0 then return end
 
@@ -227,7 +233,7 @@ end
 function love.keypressed(key)
     if key == "escape" then love.event.quit() end
     
-    if screens.current == "title" then
+    if screens.current ~= "game" then
         if key == "return" then
             screens.current = "game"
         end
@@ -340,7 +346,7 @@ end
 
 
 function love.update(dt)
-    if screens.current == "title" then return end
+    if screens.current ~= "game" then return end
 
     local isMoving = false
     player.x = (player.xtile-1)*64 + 8
@@ -440,6 +446,14 @@ function love.draw()
         love.graphics.print("Press Enter to Start", 350, 500)
         return
     end
+
+    if screens.current == "death" then
+        love.graphics.print("DIED", 350, 300)
+        return
+    end
+
+
+    
     cam:attach()
     gameMap:drawLayer(gameMap.layers["Tile Layer 1"])
     gameMap:drawLayer(gameMap.layers["Collision"])
