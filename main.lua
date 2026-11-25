@@ -1,11 +1,12 @@
 -- gun and bullets logic
 local guns = {}
 
-local function spawnBullet(x, y, angle, speed, damage, life)
+local function spawnBullet(x, y, angle, speed, damage, life, penetration)
     table.insert(bullets, {
         x = x, y = y,
         angle = angle,
         speed = speed,
+        penetration = penetration or 1,
         damage = damage,
         life = life or 1      -- seconds before it disappears
     })
@@ -15,10 +16,11 @@ guns.pistol = {
     name = "Pistol",
     damage = 6,
     maxAmmo = 60,
+    penetration = 1,          -- how many enemies it can hit before disappearing
     cooldown = 0.25,          -- seconds between shots
     bulletSpeed = 2000,
     fire = function(self, x, y, angle)
-        spawnBullet(x, y, angle, self.bulletSpeed, self.damage)
+        spawnBullet(x, y, angle, self.bulletSpeed, self.damage, 1, self.penetration)
     end
 }
 
@@ -26,6 +28,7 @@ guns.shotgun = {
     name = "Shotgun",
     damage = 3,               -- per pellet
     maxAmmo = 2,
+    penetration = 2,
     cooldown = 0.8,
     bulletSpeed = 1000,
     pellets = 7,
@@ -33,7 +36,7 @@ guns.shotgun = {
     fire = function(self, x, y, angle)
         for i = 1, self.pellets do
             local offset = (math.random() - 0.5) * self.spread
-            spawnBullet(x, y, angle + offset, self.bulletSpeed, self.damage, 0.4)
+            spawnBullet(x, y, angle + offset, self.bulletSpeed, self.damage, 0.4, self.penetration)
         end
     end
 }
@@ -44,9 +47,9 @@ guns.hunting_rifle = {
     maxAmmo = 3,
     cooldown = 1.0,
     bulletSpeed = 5000,
-    automatic = true,         -- hold to keep firing
+    penetration = 4,
     fire = function(self, x, y, angle)
-        spawnBullet(x, y, angle, self.bulletSpeed, self.damage)
+        spawnBullet(x, y, angle, self.bulletSpeed, self.damage, 1, self.penetration)
     end
 }
 
@@ -57,6 +60,48 @@ local function newGun(template)
     return g
 end
 
+local maps = {
+    test = { file = 'map_test/testmap.lua', nextMap = 'cave', spawn = { x = 6, y = 4 } },
+    cave = { file = 'map_test/cave.lua', spawnOffset = 2 },  -- no nextMap = one-way trip
+}
+local pendingMap, pendingOpened = nil, false
+
+function loadMap(name)
+    local def = maps[name]
+    currentMap = name
+    gameMap = sti(def.file)
+
+    -- find the hole marker (tile 375) in Interactibles
+    holeTile = nil
+    local inter = gameMap.layers["Interactibles"]
+    for y = 1, gameMap.height do
+        for x = 1, gameMap.width do
+            local t = inter.data[y] and inter.data[y][x]
+            if t and t.gid == 375 then holeTile = { x = x, y = y } end
+        end
+    end
+
+    -- where the player appears
+    if def.spawn then
+        player.xtile, player.ytile = def.spawn.x, def.spawn.y
+    else
+        player.xtile = holeTile.x + def.spawnOffset
+        player.ytile = holeTile.y
+    end
+    player.x = (player.xtile - 1) * 64 + 8
+    player.y = (player.ytile - 1) * 64 - 4
+
+    -- recreate the hole NPC on this map's marker
+    if holeTile then
+        hole = npc.new('sprites_test/player-sheet.png',
+                       (holeTile.x - 1) * 64 + 8, (holeTile.y - 1) * 64 - 4, 0, 0)
+        narrator:bindNPC(hole, charHole, "mysteriousHole")
+    end
+
+    bullets = {}
+    pendingMap, pendingOpened = nil, false
+    cam:lookAt(player.x + 24, player.y + 36)   -- snap camera, no sliding across the map
+end
 
 function love.load()
     anim8 = require 'libraries/anim8'
@@ -80,15 +125,13 @@ function love.load()
     player_hit = love.audio.newSource("audio/hit_sound.mp3.mov", "static")
     player_hit:setVolume(0.3)
 
-    gameMap = sti('map_test/testmap.lua')
-
     title = love.graphics.newImage('sprites_test/title.png')
 
     player = {}
     player.x = 8
-    player.xtile = 2
+    player.xtile = 6
     player.y = 64
-    player.ytile = 2
+    player.ytile = 4
     player.test = 0
     player.looking = "left"
     player.sprite = love.graphics.newImage('sprites_test/slug.png')
@@ -104,13 +147,11 @@ function love.load()
 
     cam = camera(player.x + 24, player.y + 36)
 
-    hole = npc.new('sprites_test/player-sheet.png', (64*4)+8,(64*5)-4, 0, 0)
-
     narrator:init()
 
     charHole = narrator:newCharacter("Hole", "sprites_test/slug.png")
 
-    narrator:bindNPC(hole, charHole, "mysteriousHole")
+    loadMap("test") --load the first map
 
     background = love.graphics.newImage('sprites_test/background.png')
     bullets = {}
@@ -225,6 +266,7 @@ local function handleReloadKey(key)
         end
     end
 end
+
 function obstacleAt(x, y)
     local layer = gameMap.layers["Collision"]
     return layer.data[y] and layer.data[y][x]
@@ -261,66 +303,43 @@ function love.keypressed(key)
         gun = inventory[n]
     end
 
+
     local talking = narrator:isOpen()
-    local mapWidth = 30
-    local mapHeight = 20
-    if key == "w" and not talking then 
-        if player.ytile >= 2 then 
-            if  not obstacleAt(player.xtile, player.ytile-1) then 
-                player.ytile = player.ytile - 1
-            end
-        player.anim = player.animations.up
-        player.looking = 0
+
+    local function tryMove(dx, dy, anim, look)
+        player.anim = anim
+        player.looking = look
+        local nx, ny = player.xtile + dx, player.ytile + dy
+        if nx >= 1 and nx <= gameMap.width and ny >= 1 and ny <= gameMap.height
+        and not obstacleAt(nx, ny) then
+            player.xtile, player.ytile = nx, ny
         end
     end
-    if key == "a" and not talking then 
-        if player.xtile >= 2 then 
-            if not  obstacleAt(player.xtile-1, player.ytile) then
-                player.xtile = player.xtile - 1
-            end
-        player.anim = player.animations.left
-        player.looking = 1
+
+    if not talking then
+        if key == "w" then tryMove(0, -1, player.animations.up, 0) end
+        if key == "a" then tryMove(-1, 0, player.animations.left, 1) end
+        if key == "s" then tryMove(0, 1, player.animations.down, 2) end
+        if key == "d" then tryMove(1, 0, player.animations.right, 3) end
     end
-    end
-    if key == "s" and not talking then 
-        if player.ytile < mapHeight then 
-            if not obstacleAt(player.xtile, player.ytile+1) then
-                player.ytile = player.ytile + 1
-            end
-        player.anim = player.animations.down
-        player.looking = 2
-        end
-    end
-    if key == "d" and not talking  then 
-        if player.xtile < mapWidth then 
-            if not obstacleAt(player.xtile+1, player.ytile)then
-                player.xtile = player.xtile + 1
-            end
-        player.anim = player.animations.right
-        player.looking = 3
-        end
-    end
-    local xLook = player.xtile
-    local yLook = player.ytile
+
+    local xLook, yLook = player.xtile, player.ytile
     if player.looking == 0 then yLook = yLook - 1 end
     if player.looking == 1 then xLook = xLook - 1 end
     if player.looking == 2 then yLook = yLook + 1 end
     if player.looking == 3 then xLook = xLook + 1 end
-    if key == "e" and not talking then
 
-        if xLook == 4 and yLook == 5 then -- todo: more robust looking at system
-            narrator:startScript(hole)
-        end
+    if key == "e" and not talking and holeTile
+    and xLook == holeTile.x and yLook == holeTile.y then
+        narrator:startScript(hole)
+        pendingMap = maps[currentMap].nextMap   -- nil on the cave = nothing happens
     end
+
     if narrator:isOpen() then
-        if key == "space" then
-            narrator:onAction() end
-        if key == "w" then
-            narrator:prevOption() end
-        if key == "s" then
-            narrator:nextOption() end
-   
- end
+        if key == "space" then narrator:onAction() end
+        if key == "w" then narrator:prevOption() end
+        if key == "s" then narrator:nextOption() end
+    end
             
 end
 
@@ -348,6 +367,15 @@ end
 function love.update(dt)
     if screens.current ~= "game" then return end
 
+    if pendingMap then
+        if narrator:isOpen() then
+            pendingOpened = true
+        elseif pendingOpened then
+            loadMap(pendingMap)     -- dialogue just closed: go to the cave
+            return
+        end
+    end
+
     local isMoving = false
     player.x = (player.xtile-1)*64 + 8
     player.y = (player.ytile-1)*64 - 4
@@ -359,7 +387,7 @@ function love.update(dt)
     --end
 
 
-    enemies.update(dt, player, bullets, gameMap)
+    --enemies.update(dt, player, bullets, gameMap)
 
   
     for i = #bullets, 1, -1 do

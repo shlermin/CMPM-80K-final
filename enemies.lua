@@ -449,8 +449,13 @@ function M.update(dt, player, bullets, gameMap)
             if not e.dead and bulletHits(b, e, dt) then
                 e:takeDamage(b.damage)
                 if e.dead then M.onEnemyKilled(e) end
-                table.remove(bullets, bi)
-                break
+                if b.penetration then
+                    b.penetration = b.penetration - 1
+                    if b.penetration <= 0 then
+                        table.remove(bullets, bi)
+                        break
+                    end
+                end
             end
         end
     end
