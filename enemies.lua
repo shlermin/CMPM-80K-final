@@ -167,17 +167,28 @@ function Enemy:angleTo(tx, ty)
     return math.atan2(ty - cy, tx - cx)
 end
 
--- Fire a projectile from this enemy's centre
-function Enemy:shoot(angle, speed, damage, life)
-    local cx, cy = self:center()
+local function addProjectile(x, y, angle, speed, damage, life)
     table.insert(M.projectiles, {
-        x = cx, y = cy, angle = angle,
+        x = x, y = y,
+        angle = angle,
         speed = speed or 400,
         damage = damage or 1,
-        life = life or 3,          -- seconds before it disappears
+        life = life or 3,        -- seconds before it disappears
         radius = 15,
     })
 end
+
+-- Default firing pattern: one projectile. Override this per enemy type.
+function Enemy:fire(x, y, angle, speed, damage, life)
+    addProjectile(x, y, angle, speed, damage, life)
+end
+
+-- Called by enemy AI. Works out the muzzle position, then hands off to self:fire
+function Enemy:shoot(angle, speed, damage, life)
+    local cx, cy = self:center()
+    self:fire(cx, cy, angle, speed, damage, life)
+end
+
 function Enemy:center() return self.x + self.w / 2, self.y + self.h / 2 end
 
 function Enemy:directionTo(tx, ty)
@@ -311,7 +322,7 @@ Gunfish.speed, Gunfish.maxHp, Gunfish.points, Gunfish.weight = 100, 25, 40, 1
 Gunfish.color = { 0.9, 0.9, 0.2 }
 Gunfish.preferredDistance = 250
 Gunfish.fireInterval = 1.5
-Gunfish.projectileSpeed = 450
+Gunfish.projectileSpeed = 250
 Gunfish.projectileDamage = 1
 Gunfish.inaccuracy = math.rad(3)       -- total random cone, 0 = perfect aim
 
@@ -341,23 +352,53 @@ function Gunfish:update(dt, target)
     end
 end
 
--- Squid: flies in a straight line, locked on at spawn
+--Squid: flies in a straight line, locked on at spawn
 local Squid = Enemy:extend("squid")
 Squid.w, Squid.h = 64, 64
-Squid.speed, Squid.maxHp, Squid.weight = 200, 10, 3
+Squid.speed, Squid.maxHp, Squid.weight = 100, 10, 3
+Squid.preferredDistance = 10
 Squid.color = { 0.8, 0.3, 0.8 }
+Squid.fireInterval = 3
+Squid.projectileSpeed = 150 
+Squid.projectileDamage = 1
 Squid.spriteSheet = "sprites_test/ghost-sheet.png"   -- adjust to your art
 Squid.frameW, Squid.frameH = 12, 18
 Squid.animations = {
     move = { frames = '1-4', row = 1, duration = 0.15 },
 }
+Squid.pellets = 5
+Squid.spread = math.rad(360)      -- total cone width
 
-function Squid:onSpawn(target)
-    self.dirX, self.dirY = self:directionTo(target.x, target.y)
-    self:face(self.dirX)
+function Squid:fire(x, y, angle, speed, damage, life)
+    for i = 1, self.pellets do
+        local offset = (love.math.random() - 0.5) * self.spread
+        addProjectile(x, y, angle + offset, speed, damage, life or 1)
+    end
 end
+
+function Squid:init()
+    self.fireTimer = love.math.random() * self.fireInterval   -- stagger shots
+end
+
 function Squid:update(dt, target)
-    self:move(self.dirX, self.dirY, self.speed, dt)
+    local dx, dy = self:directionTo(target.x, target.y)
+    local cx, cy = self:center()
+    local dist = math.sqrt((target.x - cx) ^ 2 + (target.y - cy) ^ 2)
+
+    -- approach if too far, back away if too close
+    if dist > self.preferredDistance + 50 then
+        self:move(dx, dy, self.speed, dt)
+    elseif dist < self.preferredDistance - 50 then
+        self:move(-dx, -dy, self.speed, dt)
+    end
+    self:face(dx) -- always look at the player
+
+    self.fireTimer = self.fireTimer - dt
+    if self.fireTimer <= 0 and dist < 900 then
+        self.fireTimer = self.fireInterval
+        local a = self:angleTo(target.x, target.y)
+        self:shoot(a, self.projectileSpeed, self.projectileDamage, 4)
+    end
 end
 
 -- Shark: constantly homes in on the player
@@ -437,6 +478,8 @@ function M.clean(player)
     player.hp = player.maxHp
     player.invuln = 0
     M.list = {}
+    M.projectiles = {}
+    M.spawnTimer = M.spawnInterval
 end
 
 function M.load(player)

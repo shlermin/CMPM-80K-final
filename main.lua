@@ -14,8 +14,8 @@ end
 
 guns.pistol = {
     name = "Pistol",
-    damage = 6,
-    maxAmmo = 60,
+    damage = 10,
+    maxAmmo = 6,
     penetration = 1,          -- how many enemies it can hit before disappearing
     cooldown = 0.25,          -- seconds between shots
     bulletSpeed = 2000,
@@ -47,7 +47,7 @@ guns.hunting_rifle = {
     maxAmmo = 3,
     cooldown = 1.0,
     bulletSpeed = 5000,
-    penetration = 4,
+    penetration = 3,
     fire = function(self, x, y, angle)
         spawnBullet(x, y, angle, self.bulletSpeed, self.damage, 1, self.penetration)
     end
@@ -79,11 +79,17 @@ local maps = {
         gateMap = 'test',
         exitSpawn = { x = 15, y = 7 },    -- in front of the church doors
     },
+    saloon = {
+        --file = 'map_test/saloon.lua',
+        spawn = { x = 15, y = 27 },
+        gateMap = 'test',
+        exitSpawn = { x = 15, y = 7 },    -- in front of the saloon doors
+    }
 }
 
 local pendingMap, pendingOpened = nil, false
 
-local states = { title = false, main = 2, cave_clear = false, church_clear = false, death = 4}
+local states = {cave_clear = false, church_clear = false, saloon_clear = false, boss = false}
 
 function loadMap(name, spawnOverride)
     local def = maps[name]
@@ -137,7 +143,7 @@ function love.load()
     music = love.audio.newSource("audio/background_main.mp3", "stream")
     music:setLooping(true)
     music:setVolume(0.3)
-    music:play()
+    --music:play()
 
     pistol_shot = love.audio.newSource("audio/Pistol02.ogg", "static")
     pistol_shot:setVolume(0.3)
@@ -199,7 +205,7 @@ function love.load()
         if score > highscore then highscore = score end
     end
 
-    score, kills, highscore = 0, 10, 0
+    score, kills, highscore = 0, 0, 0
     loadGame()
 
     enemies.onPlayerDeath = function(player)
@@ -208,6 +214,7 @@ function love.load()
         saveGame()
         
     end
+    states = {cave_clear = false, church_clear = false, saloon_clear = false, boss = false}
 end
 
 function love.quit()
@@ -371,7 +378,8 @@ function love.keypressed(key)
     end
 
     local gateTarget = maps[currentMap].gateMap
-    if key == "e" and not talking and gateTarget and (gateAt(xLook, yLook) or gateAt(player.xtile, player.ytile)) and cave_clear == true then
+    local isClear = (currentMap == "cave" and cave_clear) or (currentMap == "church" and church_clear) or (currentMap == "saloon" and saloon_clear)
+    if key == "e" and not talking and gateTarget and (gateAt(xLook, yLook) or gateAt(player.xtile, player.ytile)) and isClear then
         loadMap(gateTarget, maps[currentMap].exitSpawn)
         return
     end
@@ -425,15 +433,17 @@ function love.update(dt)
         return
     end
 
-    --enemies.update(dt, player, bullets, gameMap)
-
-  
     for i = #bullets, 1, -1 do
         local b = bullets[i]
         b.x = b.x + math.cos(b.angle) * b.speed * dt
         b.y = b.y + math.sin(b.angle) * b.speed * dt
         b.life = b.life - dt
         if b.life <= 0 then table.remove(bullets, i) end
+    end
+
+    local cleared = (currentMap == "cave" and cave_clear) or (currentMap == "church" and church_clear) or (currentMap == "saloon" and saloon_clear)
+    if (not cleared and currentMap ~= "test") or boss == true then
+        enemies.update(dt, player, bullets, gameMap)
     end
 
     if reload.active then
@@ -468,11 +478,26 @@ function love.update(dt)
     hole:update(dt)
     narrator:update(dt)
 
-    if kills >= 10 then
+    --handlle room clearing
+    if currentMap == "cave" and kills >= 10 then
         enemies.clean(player)
         cave_clear = true
-        enemies.clean(player)
         saveGame()
+        kills = 0
+    end
+
+    if currentMap == "church" and kills >= 10 then
+        enemies.clean(player)
+        church_clear = true
+        saveGame()
+        kills = 0
+    end
+
+    if currentMap == "saloon" and kills >= 10 then
+        enemies.clean(player)
+        saloon_clear = true
+        saveGame()
+        kills = 0
     end
 end
 
@@ -520,8 +545,6 @@ function love.draw()
         love.graphics.print("DIED", 350, 300)
         return
     end
-
-
     
     cam:attach()
     gameMap:drawLayer(gameMap.layers["Tile Layer 1"])
@@ -547,7 +570,10 @@ function love.draw()
     love.graphics.print("(x, y): (".. player.x .. ", " .. player.y .. ")", 10, 90)
     love.graphics.print("Score: " .. score .. "  Kills: " .. kills .. "  Best: " .. highscore, 10, 190)
     love.graphics.print("Health: " .. player.hp, 10, 210)
---    local px = player.x + 12 * 4 / 2a
+    love.graphics.print("church cleared: " .. (church_clear and "Yes" or "No"), 10, 230)
+    love.graphics.print("cave cleared: " .. (cave_clear and "Yes" or "No"), 10, 250)
+    love.graphics.print("current: " .. currentMap, 10, 270)
+--    local px = player.x + 12 * 4 / 2a`
  --   local py = player.y + 18 * 4 / 2
  --   local mx, my = love.mouse.getPosition()
  --   local angle = math.atan2(my - 300, mx - 400) * 57.29578
