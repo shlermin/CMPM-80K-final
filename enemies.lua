@@ -9,6 +9,12 @@
 -- section, change its fields/methods, and add it to the `register` list.
 
 local anim8 = require 'libraries/anim8'
+local TILE = 64
+
+local function tileBlocked(tx, ty)
+    return tx < 1 or tx > gameMap.width or ty < 1 or ty > gameMap.height
+        or obstacleAt(tx, ty) and true or false
+end
 
 
 local M = {
@@ -90,15 +96,62 @@ function Enemy:loadAssets()
     end
 end
 
+function Enemy:snapToGrid()
+    local cx, cy = self:center()
+    local tx, ty = math.floor(cx / TILE) + 1, math.floor(cy / TILE) + 1
+
+    for r = 0, 6 do
+        for dy = -r, r do
+            for dx = -r, r do
+                if math.max(math.abs(dx), math.abs(dy)) == r
+                   and not tileBlocked(tx + dx, ty + dy) then
+                    self.xtile, self.ytile = tx + dx, ty + dy
+                    self.x = (self.xtile - 1) * TILE
+                    self.y = (self.ytile - 1) * TILE
+                    self.placed = true
+                    return
+                end
+            end
+        end
+    end
+    self.placed = false
+end
+
 function Enemy:new(x, y)
     local o = setmetatable({}, self)
     o.x, o.y = x, y
     o.hp = self.maxHp
     o.dead = false
     o.faceX = -1
+    o:snapToGrid()
     o:setupAnimations()
     o:init()
     return o
+end
+
+function Enemy:startStep(ux, uy)
+    self.accX = math.max(-2, math.min(2, (self.accX or 0) + math.abs(ux)))
+    self.accY = math.max(-2, math.min(2, (self.accY or 0) + math.abs(uy)))
+    local sx = ux > 0 and 1 or (ux < 0 and -1 or 0)
+    local sy = uy > 0 and 1 or (uy < 0 and -1 or 0)
+
+    local options = (self.accX >= self.accY)
+        and { { sx, 0, "x" }, { 0, sy, "y" } }
+        or  { { 0, sy, "y" }, { sx, 0, "x" } }
+
+    for _, o in ipairs(options) do
+        local dx, dy = o[1], o[2]
+        if (dx ~= 0 or dy ~= 0) and not tileBlocked(self.xtile + dx, self.ytile + dy) then
+            if o[3] == "x" then self.accX = self.accX - 1 else self.accY = self.accY - 1 end
+            self.step = {
+                fromX = self.x, fromY = self.y, dx = dx, dy = dy, progress = 0,
+                toTx = self.xtile + dx, toTy = self.ytile + dy,
+            }
+            if dx ~= 0 then self:face(dx) end
+            return
+        end
+    end
+    self.accX, self.accY = 0, 0     -- boxed in: stay put
 end
 
 -- Hooks to override
@@ -171,9 +224,31 @@ function Enemy:isFlipped()
 end
 
 function Enemy:move(dirX, dirY, speed, dt)
-    self:face(dirX)
-    self.x = self.x + dirX * speed * dt
-    self.y = self.y + dirY * speed * dt
+    if not self.placed then return end
+    local mag = math.max(math.abs(dirX), math.abs(dirY))
+    if mag < 1e-6 then return end
+    local ux, uy = dirX / mag, dirY / mag
+    local remaining = speed * dt
+
+    while remaining > 0 do
+        if not self.step then
+            self:startStep(ux, uy)
+            if not self.step then return end
+        end
+        local s = self.step
+        local go = math.min(remaining, TILE - s.progress)
+        s.progress = s.progress + go
+        remaining = remaining - go
+        self.x = s.fromX + s.dx * s.progress
+        self.y = s.fromY + s.dy * s.progress
+
+        if s.progress >= TILE then                 -- arrived: snap to the tile
+            self.xtile, self.ytile = s.toTx, s.toTy
+            self.x = (self.xtile - 1) * TILE
+            self.y = (self.ytile - 1) * TILE
+            self.step = nil
+        end
+    end
 end
 
 function Enemy:takeDamage(amount)
@@ -388,6 +463,7 @@ end
 
 function M.spawn(cls, x, y, target)
     local e = cls:new(x, y)
+    if not e.placed then return nil end
     e:onSpawn(target)
     table.insert(M.list, e)
     return e

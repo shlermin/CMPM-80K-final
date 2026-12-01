@@ -61,12 +61,31 @@ local function newGun(template)
 end
 
 local maps = {
-    test = { file = 'map_test/testmap.lua', nextMap = 'cave', spawn = { x = 6, y = 4 } },
-    cave = { file = 'map_test/cave.lua', spawnOffset = 2 },  -- no nextMap = one-way trip
+    test = {
+        file = 'map_test/testmap.lua',
+        nextMap = 'cave',
+        doorMap = 'church',
+        spawn = { x = 6, y = 4 },
+    },
+    cave = {
+        file = 'map_test/cave.lua',
+        spawnOffset = 2,
+        gateMap = 'test',
+        exitSpawn = { x = 5, y = 4 },     -- where you land on the test map after leaving the cave
+    },
+    church = {
+        file = 'map_test/church.lua',
+        spawn = { x = 15, y = 27 },
+        gateMap = 'test',
+        exitSpawn = { x = 15, y = 7 },    -- in front of the church doors
+    },
 }
+
 local pendingMap, pendingOpened = nil, false
 
-function loadMap(name)
+local states = { title = false, main = 2, cave_clear = false, church_clear = false, death = 4}
+
+function loadMap(name, spawnOverride)
     local def = maps[name]
     currentMap = name
     gameMap = sti(def.file)
@@ -82,8 +101,9 @@ function loadMap(name)
     end
 
     -- where the player appears
-    if def.spawn then
-        player.xtile, player.ytile = def.spawn.x, def.spawn.y
+    local spawn = spawnOverride or def.spawn
+    if spawn then
+        player.xtile, player.ytile = spawn.x, spawn.y
     else
         player.xtile = holeTile.x + def.spawnOffset
         player.ytile = holeTile.y
@@ -179,7 +199,7 @@ function love.load()
         if score > highscore then highscore = score end
     end
 
-    score, kills, highscore = 0, 0, 0
+    score, kills, highscore = 0, 10, 0
     loadGame()
 
     enemies.onPlayerDeath = function(player)
@@ -272,6 +292,15 @@ function obstacleAt(x, y)
     return layer.data[y] and layer.data[y][x]
 end 
 
+local GATE_GIDS = { [387] = true, [388] = true, [405] = true, [406] = true, 
+[89] = true, [90] = true, [91] = true, [92] = true, [105] = true, [106] = true, [107] = true, [108] = true }
+
+function gateAt(x, y)
+    local layer = gameMap.layers["Interactibles"]
+    local t = layer.data[y] and layer.data[y][x]
+    return t and GATE_GIDS[t.gid] or false
+end
+
 function love.keypressed(key)
     if key == "escape" then love.event.quit() end
     
@@ -335,6 +364,18 @@ function love.keypressed(key)
         pendingMap = maps[currentMap].nextMap   -- nil on the cave = nothing happens
     end
 
+    local doorTarget = maps[currentMap].doorMap
+    if key == "e" and not talking and doorTarget and gateAt(xLook, yLook) then
+        loadMap(doorTarget)
+        return
+    end
+
+    local gateTarget = maps[currentMap].gateMap
+    if key == "e" and not talking and gateTarget and (gateAt(xLook, yLook) or gateAt(player.xtile, player.ytile)) and cave_clear == true then
+        loadMap(gateTarget, maps[currentMap].exitSpawn)
+        return
+    end
+
     if narrator:isOpen() then
         if key == "space" then narrator:onAction() end
         if key == "w" then narrator:prevOption() end
@@ -380,12 +421,9 @@ function love.update(dt)
     player.x = (player.xtile-1)*64 + 8
     player.y = (player.ytile-1)*64 - 4
     updateCamera(dt)
-
-    local dialogueOpen = narrator:isOpen()
-    --if dialogueOpen then
-        --return  -- don't move while dialogue is open
-    --end
-
+    if narrator:isOpen() then
+        return
+    end
 
     --enemies.update(dt, player, bullets, gameMap)
 
@@ -417,11 +455,6 @@ function love.update(dt)
         gun.cooldownTimer = gun.cooldownTimer - dt
     end
 
-    -- automatic weapons: hold the mouse button
-    if gun.automatic and love.mouse.isDown(1) then
-        shoot()
-    end
-
     --I love being offset yipee
     player.x=(player.xtile-1)*64+8
     player.y=(player.ytile-1)*64-4
@@ -434,7 +467,15 @@ function love.update(dt)
     player.anim:update(dt)
     hole:update(dt)
     narrator:update(dt)
+
+    if kills >= 10 then
+        enemies.clean(player)
+        cave_clear = true
+        enemies.clean(player)
+        saveGame()
+    end
 end
+
 --save game state to file
 local SAVE_FILE = "saves/high_score.txt"
 
@@ -486,6 +527,9 @@ function love.draw()
     gameMap:drawLayer(gameMap.layers["Tile Layer 1"])
     gameMap:drawLayer(gameMap.layers["Collision"])
     gameMap:drawLayer(gameMap.layers["Interactibles"])
+    if gameMap.layers["Decor"] then
+        gameMap:drawLayer(gameMap.layers["Decor"])
+    end
     --love.graphics.draw(background, 0, 0)
     player.anim:draw(player.spriteSheet, player.x, player.y, nil, 1)
     --hole:draw()
